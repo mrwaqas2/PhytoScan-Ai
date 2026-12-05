@@ -272,6 +272,11 @@ with right_col:
             weights = np.array([0.40, 0.20, 0.20, 0.15, 0.05])
             raw_preds = np.average(all_preds, axis=0, weights=weights)
 
+            # Non-Leaf & Low-Confidence Rejection Guard
+            if leaf_ratio < 0.12 or float(np.max(raw_preds)) < 0.72:
+                st.error("⚠️ **No Plant Leaf Detected:** Please upload a clear close-up photo of a plant leaf (avoid hands, faces, or background objects).")
+                st.stop()
+
             crop_scores = defaultdict(float)
             for i, cname in enumerate(class_names):
                 p_name, _ = parse_class(cname)
