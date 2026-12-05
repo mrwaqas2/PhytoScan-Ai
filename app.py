@@ -283,16 +283,17 @@ with right_col:
                 st.error("🚫 **Not a Detected Leaf:** Please upload a clear plant leaf image.")
                 st.stop()
 
-            # 2. Out-of-Distribution (Unknown Disease Outside 38 Trained Classes) Check
+            # 2. Out-of-Distribution / Closest-Match Fallback Check
             sorted_p = np.sort(raw_preds)[::-1]
             top1_conf = float(sorted_p[0])
             margin = float(sorted_p[0] - sorted_p[1])
             entropy = float(-np.sum(raw_preds * np.log(np.clip(raw_preds, 1e-9, 1.0))))
 
-            if top1_conf < 0.58 or (top1_conf < 0.72 and margin < 0.25) or entropy > 1.45:
-                st.warning(f"❓ **Disease Not Found:** This leaf condition does not match any of the 38 trained disease classes (Confidence: {top1_conf*100:.1f}%).")
-                st.info("Supported crops: Apple, Blueberry, Cherry, Corn, Grape, Orange, Peach, Pepper, Potato, Raspberry, Soybean, Squash, Strawberry, and Tomato.")
+            if top1_conf < 0.32:
+                st.error("🚫 **Not a Recognized Plant Disease:** Image is either not a valid leaf or completely outside supported crops.")
                 st.stop()
+
+            is_closest_match = (top1_conf < 0.65) or (top1_conf < 0.75 and margin < 0.22) or (entropy > 1.40)
 
             crop_scores = defaultdict(float)
             for i, cname in enumerate(class_names):
@@ -315,6 +316,7 @@ with right_col:
                 "preds": preds,
                 "top_indices": top_indices,
                 "leaf_ratio": leaf_ratio,
+                "is_closest": is_closest_match,
                 "file_name": getattr(img_file, "name", "capture")
             }
             st.session_state.feedback_mode = None
@@ -332,8 +334,13 @@ with right_col:
                 st.error("⚠️ No clear plant leaf detected. Please upload a closer leaf photo.")
             else:
                 is_healthy = "healthy" in cond_name.lower()
-                status_color = "#2e7d32" if is_healthy else "#c62828"
-                status_badge = "✅ HEALTHY PLANT" if is_healthy else "🚨 DISEASE DETECTED"
+                is_closest = res.get("is_closest", False)
+                if is_closest:
+                    status_color = "#ef6c00"
+                    status_badge = "⚠️ CLOSEST TRAINED MATCH (UNLISTED / SIMILAR CONDITION)"
+                else:
+                    status_color = "#2e7d32" if is_healthy else "#c62828"
+                    status_badge = "✅ HEALTHY PLANT" if is_healthy else "🚨 DISEASE DETECTED"
 
                 st.markdown(f"""
                 <div style="background: rgba(15, 35, 24, 0.9); border-left: 6px solid {status_color}; padding: 16px; border-radius: 10px; margin-top: 10px;">
@@ -390,8 +397,11 @@ with right_col:
                                 loss="sparse_categorical_crossentropy",
                                 metrics=["accuracy"]
                             )
-                            y_batch = np.full((len(batch),), target_idx, dtype="int32")
-                            model.fit(batch, y_batch, epochs=8, verbose=0)
+                            aug_flip = tf.image.flip_left_right(batch).numpy()
+                            aug_bright = tf.image.random_brightness(batch, max_delta=0.08).numpy()
+                            train_x = np.concatenate([batch, aug_flip, aug_bright], axis=0)
+                            y_batch = np.full((len(train_x),), target_idx, dtype="int32")
+                            model.fit(train_x, y_batch, epochs=12, batch_size=8, shuffle=True, verbose=0)
                             model.save("leaf_disease_model.keras")
                             st.cache_resource.clear()
 
