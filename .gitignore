@@ -1,0 +1,6 @@
+venv/
+dataset/
+__pycache__/
+*.pyc
+leaf_disease_model_88_backup.keras
+.streamlit/
