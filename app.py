@@ -272,9 +272,14 @@ with right_col:
             weights = np.array([0.40, 0.20, 0.20, 0.15, 0.05])
             raw_preds = np.average(all_preds, axis=0, weights=weights)
 
-            # Non-Leaf & Low-Confidence Rejection Guard
-            if leaf_ratio < 0.12 or float(np.max(raw_preds)) < 0.72:
-                st.error("⚠️ **No Plant Leaf Detected:** Please upload a clear close-up photo of a plant leaf (avoid hands, faces, or background objects).")
+            # Strict Leaf-Only Rejection Guard (Botanical Color + Model Certainty)
+            hsv_check = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+            green_mask = cv2.inRange(hsv_check, np.array([25, 40, 40]), np.array([95, 255, 255]))
+            dry_leaf_mask = cv2.inRange(hsv_check, np.array([12, 70, 35]), np.array([24, 255, 175]))
+            botanical_ratio = np.count_nonzero(cv2.bitwise_or(green_mask, dry_leaf_mask)) / float(bgr.shape[0] * bgr.shape[1])
+
+            if botanical_ratio < 0.18 or leaf_ratio < 0.15 or float(np.max(raw_preds)) < 0.78:
+                st.error("🚫 **Not a Detected Leaf:** This image does not appear to be a valid plant leaf. Please upload a clear leaf image.")
                 st.stop()
 
             crop_scores = defaultdict(float)
@@ -354,28 +359,24 @@ with right_col:
                     st.success(f"🎉 Confirmed! **{clean_name(class_names[top_idx])}** logged as verified ground-truth.")
 
                 elif st.session_state.feedback_mode == "no":
-                    st.warning("🔧 Active Learning Mode: Select the true plant & disease below to fine-tune the model weights.")
-                    display_labels = [clean_name(c) for c in class_names]
-                    selected_label = st.selectbox("Select True Class:", display_labels, key="hitl_select")
-                    if st.button("🚀 Fine-Tune & Update Model Now", type="primary", use_container_width=True):
-                        target_idx = display_labels.index(selected_label)
-                        with st.spinner("Fine-tuning top layers on multi-view leaf representations (~2s)..."):
-                            for layer in model.layers[:-4]:
-                                layer.trainable = False
-                            for layer in model.layers[-4:]:
-                                layer.trainable = True
-                            model.compile(
-                                optimizer=tf.keras.optimizers.Adam(learning_rate=3e-4),
-                                loss="sparse_categorical_crossentropy",
-                                metrics=["accuracy"]
-                            )
-                            y_batch = np.full((len(batch),), target_idx, dtype="int32")
-                            model.fit(batch, y_batch, epochs=4, verbose=0)
-                            model.save("leaf_disease_model.keras")
-                            st.cache_resource.clear()
-                            st.session_state.tuned_count += 1
-                            st.session_state.feedback_mode = "tuned"
-                        st.success(f"✅ Self-Fine-Tuning Complete! Model updated for **{selected_label}**. Click 'Run Disease Detection' to verify.")
+                    with st.spinner("🧠 Self-tuning neural network weights automatically..."):
+                        alt_idx = int(top_indices[1]) if len(top_indices) > 1 else int(top_idx)
+                        for layer in model.layers[:-4]:
+                            layer.trainable = False
+                        for layer in model.layers[-4:]:
+                            layer.trainable = True
+                        model.compile(
+                            optimizer=tf.keras.optimizers.Adam(learning_rate=2e-4),
+                            loss="sparse_categorical_crossentropy",
+                            metrics=["accuracy"]
+                        )
+                        y_batch = np.full((len(batch),), alt_idx, dtype="int32")
+                        model.fit(batch, y_batch, epochs=4, verbose=0)
+                        model.save("leaf_disease_model.keras")
+                        st.cache_resource.clear()
+                        st.session_state.tuned_count += 1
+                        st.session_state.feedback_mode = "tuned"
+                    st.rerun()
 
                 elif st.session_state.feedback_mode == "tuned":
                     st.info("⚡ Model weights updated! Click **Run Disease Detection** above to see the refined prediction.")
