@@ -359,24 +359,40 @@ with right_col:
                     st.success(f"🎉 Confirmed! **{clean_name(class_names[top_idx])}** logged as verified ground-truth.")
 
                 elif st.session_state.feedback_mode == "no":
-                    with st.spinner("🧠 Self-tuning neural network weights automatically..."):
-                        alt_idx = int(top_indices[1]) if len(top_indices) > 1 else int(top_idx)
-                        for layer in model.layers[:-4]:
-                            layer.trainable = False
-                        for layer in model.layers[-4:]:
-                            layer.trainable = True
-                        model.compile(
-                            optimizer=tf.keras.optimizers.Adam(learning_rate=2e-4),
-                            loss="sparse_categorical_crossentropy",
-                            metrics=["accuracy"]
-                        )
-                        y_batch = np.full((len(batch),), alt_idx, dtype="int32")
-                        model.fit(batch, y_batch, epochs=4, verbose=0)
-                        model.save("leaf_disease_model.keras")
-                        st.cache_resource.clear()
-                        st.session_state.tuned_count += 1
-                        st.session_state.feedback_mode = "tuned"
-                    st.rerun()
+                    st.warning("🔧 **Active Learning Mode:** Confirm the true condition below so the neural network calibrates its weights accurately:")
+                    same_crop_indices = [i for i, c in enumerate(class_names) if parse_class(c)[0] == plant_name and i != top_idx]
+                    other_indices = [i for i in range(len(class_names)) if i not in same_crop_indices and i != top_idx]
+                    ordered_indices = same_crop_indices + other_indices
+                    options_map = {f"{clean_name(class_names[i]).strip()}": i for i in ordered_indices}
+                    selected_label = st.selectbox("Select True Condition (Same-Crop Candidates Listed First):", list(options_map.keys()))
+
+                    if st.button("⚡ Tune & Re-Evaluate Now", type="primary", use_container_width=True):
+                        target_idx = options_map[selected_label]
+                        with st.spinner(f"🧠 Fine-tuning model weights on {selected_label}..."):
+                            for layer in model.layers[:-6]:
+                                layer.trainable = False
+                            for layer in model.layers[-6:]:
+                                layer.trainable = True
+                            model.compile(
+                                optimizer=tf.keras.optimizers.Adam(learning_rate=5e-4),
+                                loss="sparse_categorical_crossentropy",
+                                metrics=["accuracy"]
+                            )
+                            y_batch = np.full((len(batch),), target_idx, dtype="int32")
+                            model.fit(batch, y_batch, epochs=8, verbose=0)
+                            model.save("leaf_disease_model.keras")
+                            st.cache_resource.clear()
+
+                            # Immediately re-run prediction on current leaf so UI updates live
+                            new_all = model.predict(batch, verbose=0)
+                            new_raw = np.average(new_all, axis=0, weights=np.array([0.40, 0.20, 0.20, 0.15, 0.05]))
+                            new_scaled = np.power(np.clip(new_raw, 1e-7, 1.0), 1.0 / 0.50)
+                            new_preds = new_scaled / np.sum(new_scaled)
+                            st.session_state.last_pred["preds"] = new_preds
+                            st.session_state.last_pred["top_indices"] = np.argsort(new_preds)[::-1][:4]
+                            st.session_state.tuned_count += 1
+                            st.session_state.feedback_mode = "tuned"
+                        st.rerun()
 
                 elif st.session_state.feedback_mode == "tuned":
                     st.info("⚡ Model weights updated! Click **Run Disease Detection** above to see the refined prediction.")
