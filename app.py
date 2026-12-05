@@ -278,7 +278,7 @@ with right_col:
             dry_leaf_mask = cv2.inRange(hsv_check, np.array([12, 70, 35]), np.array([24, 255, 175]))
             botanical_ratio = np.count_nonzero(cv2.bitwise_or(green_mask, dry_leaf_mask)) / float(bgr.shape[0] * bgr.shape[1])
 
-            if botanical_ratio < 0.18 or leaf_ratio < 0.15 or float(np.max(raw_preds)) < 0.78:
+            if botanical_ratio < 0.08 or leaf_ratio < 0.10 or float(np.max(raw_preds)) < 0.45:
                 st.error("🚫 **Not a Detected Leaf:** This image does not appear to be a valid plant leaf. Please upload a clear leaf image.")
                 st.stop()
 
